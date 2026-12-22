@@ -83,16 +83,14 @@ def parse(f):
         from PIL import Image
         try:
             import pytesseract
-            return pytesseract.image_to_string(
-                Image.open(io.BytesIO(b)), lang="chi_sim+eng"
-            )
+            return pytesseract.image_to_string(Image.open(io.BytesIO(b)), lang="chi_sim+eng")
         except Exception:
             raise ValueError("图片OCR需安装Tesseract及chi_sim中文语言包，详见README。")
     if n.endswith(".txt"):
         return b.decode("utf-8", errors="ignore")
     raise ValueError("支持PDF/DOCX/XLSX/图片/TXT；旧版DOC/XLS请另存为新格式。")
 
-# -------------------- 通用字段提取 --------------------
+# -------------------- 通用字段提取（Invoice/PO等）--------------------
 def get(patterns, t):
     for x in patterns:
         m = re.search(x, t, re.I | re.M)
@@ -134,118 +132,87 @@ CONTRACT_SPECS = [
 ]
 
 def _clean_clause(v):
-    v = re.sub(r"\s+", " ", v).strip(" ：:|；;，,。")
+    v = re.sub(r"\s+", " ", str(v)).strip(" ：:|；;，,。")
     return v[:600]
 
-def _normalize_text_for_extract(text):
-    """预处理文本：合并被换行拆开的标签、去掉中文间多余空格、统一分隔符"""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    # 去掉中文字符之间的单个空格（保留英文单词间空格）
-    text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", text)
-    # 合并标签被换行拆开的情况
-    label_fragments = [
-        "合同", "名称", "甲方", "乙方", "采购", "供应", "金额", "数量",
-        "交付", "付款", "质保", "违约", "争议", "管辖", "项目", "总价",
-        "含税", "价税", "合计", "签署", "日期", "期限", "条件", "方式"
-    ]
-    for _ in range(3):
-        for a in label_fragments:
-            for b in label_fragments:
-                text = re.sub(
-                    re.escape(a) + r"\s*\n\s*" + re.escape(b),
-                    a + b,
-                    text
-                )
-    # 统一分隔符
-    text = text.replace("：", ":").replace("｜", "|").replace("　", " ")
-    return text
-
-def _looks_like_any_label(line):
-    aliases = [a for _, als in CONTRACT_SPECS for a in als]
-    line_norm = re.sub(r"\s+", "", line)
-    return any(re.match(r"^\s*" + re.escape(a) + r"\s*[:：|]", line_norm, re.I) for a in aliases)
-
-def extract_clause(text, aliases):
-    """增强版条款提取：支持冒号、竖线、换行、空格分隔、表格行、括号别名"""
-    text = _normalize_text_for_extract(text)
-    lines = [re.sub(r"\s+", " ", x).strip() for x in text.splitlines()]
-    all_aliases = [a for _, als in CONTRACT_SPECS for a in als]
-
-    # 构造别名正则（含括号形式，如 甲方（采购方））
-    alias_patterns = []
-    for a in sorted(aliases, key=len, reverse=True):
-        alias_patterns.append(re.escape(a))
-        alias_patterns.append(re.escape(a) + r"\s*[（(][^）)]{1,20}[）)]")
-    alias_re = "|".join(alias_patterns)
-
-    prefix = r"(?:(?:第[一二三四五六七八九十百零〇0-9]+条)|(?:[一二三四五六七八九十]+[、.．])|(?:[0-9]+(?:\.[0-9]+)*[、.．]?))?\s*"
-
-    for i, line in enumerate(lines):
+def _extract_line_value(text, labels, max_len=160):
+    """按行提取显式标签值，避免跨行串入下一字段。"""
+    lines = [re.sub(r"\s+", " ", x).strip() for x in text.replace("：", ":").splitlines()]
+    for line in lines:
         if not line:
             continue
-        # 模式1：标签 + 分隔符(: | 空格) + 值
-        m = re.match(
-            r"^\s*" + prefix + r"(?:" + alias_re + r")\s*(?:[:|]\s*|\s+)(.+)$",
-            line, re.I
-        )
-        if m:
-            value = m.group(1).strip()
-            if value and not _looks_like_any_label(value):
-                return _clean_clause(value)
-        # 模式2：标签独占一行（或标签后只有冒号），读取后续行
-        if re.fullmatch(
-            r"\s*" + prefix + r"(?:" + alias_re + r")\s*[:：|]?\s*",
-            line, re.I
-        ):
-            for nxt in lines[i + 1:i + 4]:
-                if nxt and not _looks_like_any_label(nxt):
-                    return _clean_clause(nxt)
-
-    # 模式3：fallback，标签在内联段落中，后面跟冒号
-    for alias in sorted(aliases, key=len, reverse=True):
-        pattern = (
-            r"(?:^|[。；;\n])\s*" + re.escape(alias) +
-            r"\s*[:：]\s*(.+?)(?=(?:[。；;\n]\s*(?:" +
-            "|".join(map(re.escape, all_aliases)) +
-            r")\s*[:：])|$)"
-        )
-        m = re.search(pattern, text, re.I | re.S)
-        if m:
-            return _clean_clause(m.group(1))
+        for lab in sorted(labels, key=len, reverse=True):
+            m = re.match(r"^\s*" + re.escape(lab) + r"\s*[:：|]\s*(.+)$", line, re.I)
+            if m:
+                val = m.group(1).strip()
+                if val:
+                    return _clean_clause(val[:max_len])
     return ""
 
 def contract_fields(text):
-    out = {}
-    mapping = {
-        "合同名称": "合同名称",
-        "甲方/采购方": "甲方/采购方",
-        "乙方/供应商": "供应商/乙方",
-        "合同金额": "金额（元）",
-        "合同数量": "数量",
-        "交付时间": "交付日期",
-        "付款条件": "付款条件",
-        "质保期限": "质保期限",
-    }
-    for label, aliases in CONTRACT_SPECS:
-        out[label] = extract_clause(text, aliases)
-        # 回退：若条款提取为空，用 fields() 的宽松规则尝试
-        if not out[label]:
-            loose = fields(text)
-            fk = mapping.get(label)
-            if fk and loose.get(fk):
-                out[label] = loose[fk]
-    # 金额归一化
-    if out.get("合同金额"):
-        m = re.search(
-            r"(?:人民币|RMB|CNY|¥)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)",
-            out["合同金额"], re.I
-        )
+    out = {k: "" for k, _ in CONTRACT_SPECS}
+    raw = text.replace("\r\n", "\n").replace("\r", "\n")
+
+    # 标题兜底：第一段/前几行中的“XX合同”
+    if not out["合同名称"]:
+        for line in raw.splitlines()[:10]:
+            s = re.sub(r"\s+", " ", line).strip()
+            if re.search(r"(合同|协议)$", s) and len(s) <= 40 and not re.search(r"编号|日期|甲方|乙方", s):
+                out["合同名称"] = s
+                break
+    if not out["合同名称"]:
+        out["合同名称"] = _extract_line_value(raw, ["合同名称", "项目名称"], 80)
+
+    # 甲方：支持 甲方/采购方、甲方（采购方）、甲方
+    out["甲方/采购方"] = _extract_line_value(raw, ["甲方/采购方", "甲方（采购方）", "甲方(采购方)", "甲方", "采购方", "买方"], 80)
+    # 乙方
+    out["乙方/供应商"] = _extract_line_value(raw, ["乙方/供应商", "乙方（供应商）", "乙方(供应商)", "乙方", "供应商名称", "供应商", "卖方"], 80)
+
+    # 合同金额
+    out["合同金额"] = _extract_line_value(raw, ["合同金额", "合同总价", "总金额", "价税合计"], 60)
+    if not out["合同金额"]:
+        m = re.search(r"(?:人民币|¥|￥)\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*元", raw)
         if m:
             out["合同金额"] = m.group(1).replace(",", "")
+    if out["合同金额"]:
+        m = re.search(r"([0-9][0-9,]*(?:\.\d{1,2})?)", out["合同金额"])
+        if m:
+            out["合同金额"] = m.group(1).replace(",", "")
+
+    # 合同数量
+    out["合同数量"] = _extract_line_value(raw, ["采购数量", "合同数量", "数量"], 30)
+
+    # 交付周期
+    out["交付周期"] = _extract_line_value(raw, ["交付周期", "交货周期", "交付期限", "交货期限"], 120)
+
+    # 交付时间
+    out["交付时间"] = _extract_line_value(raw, ["交付日期", "交付时间", "要求交付日期", "交货日期", "交货时间"], 60)
+
+    # 交付条件：严格单行，不串下一字段
+    out["交付条件"] = _extract_line_value(raw, ["交付条件", "交货条件", "交付要求"], 160)
+
+    # 付款条件
+    out["付款条件"] = _extract_line_value(raw, ["付款条件", "付款方式", "支付条件", "付款安排"], 240)
+
+    # 质保期限
+    out["质保期限"] = _extract_line_value(raw, ["质保期限", "质保期", "保修期", "质量保证期"], 80)
+
+    # 违约责任
+    out["违约责任"] = _extract_line_value(raw, ["违约责任", "违约条款", "违约金"], 300)
+
+    # 争议解决方式
+    out["争议解决方式"] = _extract_line_value(raw, ["争议解决方式", "争议解决", "纠纷解决", "争议处理"], 300)
+
+    # 管辖法院
+    out["管辖法院"] = _extract_line_value(raw, ["管辖法院", "诉讼管辖"], 80)
+    if not out["管辖法院"]:
+        m = re.search(r"向\s*([^\n。；]{2,30}?)\s*有管辖权的人民法院", raw)
+        if m:
+            out["管辖法院"] = _clean_clause(m.group(1) + "有管辖权的人民法院")
+
     return out
 
 def normalize_for_compare(value, field=""):
-    """只消除排版噪声；不删除数字、期限、否定词或实质性词语。"""
     if value is None:
         return ""
     s = unicodedata.normalize("NFKC", str(value)).casefold()
@@ -262,7 +229,7 @@ def normalize_for_compare(value, field=""):
             return f"{float(s):g}"
         except Exception:
             return s
-    s = re.sub(r"[，,。；;：:、．.（）()【】\[\]{}“”\"'‘’]", "", s)
+    s = re.sub(r"[，,。；;：:、．.（）()【】\[\]{}“”\"'‘’%％]", "", s)
     return s
 
 def compare_contracts(a, b):
