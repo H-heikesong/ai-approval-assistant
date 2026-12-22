@@ -8,36 +8,123 @@ st.set_page_config(page_title="AI智能审批助手", page_icon="📑", layout="
 # -------------------- 页面样式 --------------------
 st.markdown("""
 <style>
-.block-container{padding-top:1.5rem;padding-bottom:2rem;max-width:1450px}
+.block-container{
+  padding-top:1.6rem;
+  padding-bottom:2.2rem;
+  padding-left:2.2rem;
+  padding-right:2.2rem;
+  max-width:1450px;
+}
 [data-testid="stSidebar"]{border-right:1px solid #e8edf3}
 
-.hero{padding:1.25rem 1.5rem;border-radius:14px;background:linear-gradient(120deg,#edf5ff 0%,#f7faff 65%,#eef8f7 100%);border:1px solid #dce9f7;margin-bottom:1rem}
-.hero h2{margin:0;color:#163b65;font-size:1.65rem}
-.hero p{margin:.45rem 0 0;color:#536579}
+.hero{
+  padding:1.15rem 1.4rem;
+  border-radius:14px;
+  background:linear-gradient(120deg,#f4f9ff 0%,#fafdff 65%,#f4fbfa 100%);
+  border:1px solid #e3edf8;
+  margin-bottom:1.6rem;
+}
+.hero h2{margin:0;color:#163b65;font-size:1.6rem}
+.hero p{margin:.4rem 0 0;color:#607184}
 
-.section-title{font-size:1.12rem;font-weight:700;color:#243b53;margin:.8rem 0 .35rem}
-.flow-title{display:inline-block;padding:.25rem .7rem;border-radius:8px;background:#eef5ff;color:#1d4f91;font-weight:700;margin:.4rem 0 .35rem}
-.small-note{font-size:.85rem;color:#66788a}
+.section-title{font-size:1.12rem;font-weight:700;color:#243b53;margin:1rem 0 .4rem}
+.flow-title{
+  display:inline-block;
+  padding:.28rem .75rem;
+  border-radius:8px;
+  background:#eef5ff;
+  color:#1d4f91;
+  font-weight:700;
+  margin:.2rem 0 .55rem;
+}
+.small-note{font-size:.82rem;color:#98a6b5}
 
+/* 指标卡片：居中、统一视觉重量、hover 仅浅灰底 */
 div[data-testid="stMetric"]{
-  background:#fff;border:1px solid #e7edf4;padding:14px 16px;border-radius:12px;
-  min-height:98px;transition:.15s;
+  background:#fff;
+  border:1px solid #e7edf4;
+  padding:16px 14px;
+  border-radius:12px;
+  min-height:102px;
+  text-align:center;
+  transition:background-color .15s;
 }
 div[data-testid="stMetric"]:hover{
-  border-color:#b9cde4;box-shadow:0 4px 12px rgba(22,59,101,.08);transform:translateY(-1px);
+  background:#f6f8fb;
 }
-div[data-testid="stMetric"] label{font-size:.88rem;color:#5c6f82}
-div[data-testid="stMetric"] [data-testid="stMetricValue"]{font-size:1.55rem;font-weight:700;color:#163b65}
+div[data-testid="stMetric"] label{
+  font-size:.88rem;
+  color:#607184;
+  display:block;
+  text-align:center;
+  margin-bottom:.3rem;
+}
+div[data-testid="stMetric"] [data-testid="stMetricValue"]{
+  font-size:1.55rem;
+  font-weight:700;
+  color:#163b65;
+  text-align:center;
+  line-height:1.2;
+}
 
 div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 [data-testid="stDataFrame"]{border:1px solid #e7edf4;border-radius:10px;overflow:hidden}
 
-.flow-wrap{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin:.35rem 0 .6rem}
-.flow-step{padding:.42rem .75rem;border-radius:999px;background:#f4f8fd;border:1px solid #d5e3f2;color:#1f446b;font-size:.92rem}
-.flow-arrow{color:#7c93aa;font-weight:700}
+/* 业务处理闭环 */
+.flow-wrap{
+  display:flex;
+  flex-wrap:wrap;
+  gap:.5rem;
+  align-items:center;
+  justify-content:center;
+  margin:.2rem 0 .9rem;
+  width:100%;
+}
+.flow-step{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  height:38px;
+  padding:0 .9rem;
+  border-radius:999px;
+  background:#f4f8fd;
+  border:1px solid #d5e3f2;
+  color:#1f446b;
+  font-size:.92rem;
+  box-sizing:border-box;
+}
+.flow-arrow{
+  color:#9aa8b6;
+  font-weight:400;
+  font-size:1rem;
+  line-height:1;
+}
 
-.enhance-list{margin:.35rem 0 .2rem 1.1rem;padding:0}
-.enhance-list li{margin:.22rem 0;color:#334e68}
+/* 已增强功能块 */
+.enhance-box{
+  padding:1rem 1.15rem;
+  background:#f7fbff;
+  border-radius:12px;
+  margin:.35rem 0 1rem;
+}
+.enhance-title{
+  font-weight:700;
+  color:#243b53;
+  margin-bottom:.45rem;
+  font-size:1rem;
+}
+.enhance-list{
+  margin:0;
+  padding-left:1.15rem;
+  list-style:disc;
+}
+.enhance-list li{
+  margin:.38rem 0;
+  color:#334e68;
+  line-height:1.55;
+  font-size:.93rem;
+}
+.enhance-sub{font-size:.84rem;color:#6c7f92}
 
 .core-warn{padding:.8rem 1rem;border:1px solid #f0b7b7;background:#fff5f5;border-radius:10px;color:#9b1c1c;margin:.5rem 0}
 .core-ok{padding:.8rem 1rem;border:1px solid #bfe3c5;background:#f4fbf6;border-radius:10px;color:#1f6b32;margin:.5rem 0}
@@ -397,20 +484,20 @@ if page == "工作台总览":
     """, unsafe_allow_html=True)
 
     st.markdown("""
-    <div style="padding:.8rem 1rem;border:1px solid #dce9f7;background:#f8fbff;border-radius:12px;">
-      <div style="font-weight:700;color:#243b53;margin-bottom:.2rem;">✨ 已增强功能</div>
+    <div class="enhance-box">
+      <div class="enhance-title">✨ 已增强功能</div>
       <ul class="enhance-list">
         <li>指标卡片点击筛选跳转</li>
         <li>付款条件核心强校验与处置建议</li>
         <li>印章图片 OCR 提取合同编号</li>
-        <li>审批多字段核验（发票号 / PO号 / 合同号分类型比对）</li>
+        <li>审批多字段校验<br><span class="enhance-sub">（发票号 / PO号 / 合同号分类型比对）</span></li>
         <li>台账自动回填与三单联动预警</li>
       </ul>
     </div>
     """, unsafe_allow_html=True)
 
     st.markdown(
-        '<div class="small-note" style="margin-top:1rem;">文件支持：可搜索文本 PDF、DOCX、XLSX、TXT；图片 / 扫描 PDF 需配置 Tesseract OCR（chi_sim + eng）。</div>',
+        '<div class="small-note" style="margin-top:.35rem;">文件支持：可搜索文本 PDF、DOCX、XLSX、TXT；图片 / 扫描 PDF 需配置 Tesseract OCR。</div>',
         unsafe_allow_html=True
     )
 
@@ -670,7 +757,6 @@ elif page == "审批信息核验":
             add_check("商品/服务名称", po.get("商品/服务名称") or inv.get("商品/服务名称", ""), item)
             add_check("单据日期", po.get("签署/单据日期") or inv.get("签署/单据日期", ""), doc_date)
             add_check("交付日期", po.get("交付日期") or inv.get("交付日期", ""), delivery_date)
-            # 单据编号分类型校验，不跨类型比对
             add_check("发票号码", inv.get("发票号码", ""), invoice_no)
             add_check("PO编号", po.get("PO编号", ""), po_no)
             add_check("合同编号", contract.get("合同编号", ""), contract_no)
