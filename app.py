@@ -24,10 +24,6 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 .disposal h4{margin:0 0 .5rem;color:#8a5a00}
 .disposal ol{margin:.2rem 0 .2rem 1.2rem;padding:0}
 .stamp-box{padding:.75rem 1rem;border:1px dashed #c9d7e6;background:#f8fbff;border-radius:10px;margin:.5rem 0}
-.status-red{padding:2px 8px;border-radius:999px;background:#ffe5e5;color:#b42318;font-weight:600}
-.status-yellow{padding:2px 8px;border-radius:999px;background:#fff4d6;color:#946200;font-weight:600}
-.status-green{padding:2px 8px;border-radius:999px;background:#e7f7ec;color:#1f7a3a;font-weight:600}
-.status-gray{padding:2px 8px;border-radius:999px;background:#eef2f6;color:#5b6b7c;font-weight:600}
 </style>
 """, unsafe_allow_html=True)
 
@@ -321,6 +317,28 @@ def parse_date_safe(s):
             return None
     return None
 
+def parse_warranty_months(s):
+    if not s:
+        return 12
+    m = re.search(r"(\d+)\s*个?月", s)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d+)\s*年", s)
+    if m:
+        return int(m.group(1)) * 12
+    return 12
+
+def parse_payment_days(s):
+    if not s:
+        return 30
+    m = re.search(r"(\d+)\s*日", s)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d+)\s*天", s)
+    if m:
+        return int(m.group(1))
+    return 30
+
 # -------------------- 页面框架 --------------------
 st.markdown(
     '<div class="hero"><h2>📑 AI智能审批助手</h2>'
@@ -368,7 +386,10 @@ elif page == "合同字段提取":
             use_container_width=True, hide_index=True
         )
         if st.session_state.get("contract_stamp_no"):
-            st.markdown(f'<div class="stamp-box">🖼️ 印章/图片OCR提取合同编号：<b>{st.session_state.contract_stamp_no}</b></div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="stamp-box">🖼️ 印章/图片OCR提取合同编号：<b>{st.session_state.contract_stamp_no}</b></div>',
+                unsafe_allow_html=True
+            )
         with st.expander("查看原始解析文本"):
             st.text(st.session_state.contract_raw[:20000])
         st.download_button(
@@ -409,7 +430,6 @@ elif page == "合同版本比对":
         x3.metric("格式差异", fmt)
         x4.metric("待人工确认", pending)
 
-        # 点击指标卡筛选明细行（按钮跳转/过滤）
         fcol1, fcol2, fcol3, fcol4, fcol5 = st.columns([1, 1, 1, 1, 2])
         if fcol1.button(f"查看一致({good})", use_container_width=True):
             st.session_state.diff_filter = "一致"
@@ -456,7 +476,6 @@ elif page == "合同版本比对":
             }
         )
 
-        # 核心字段强校验提示
         core_rows = df[(df["核验字段"].isin(CORE_FIELDS)) & (df["核验结果"] == "不一致")]
         if not core_rows.empty:
             st.markdown(
@@ -472,7 +491,6 @@ elif page == "合同版本比对":
         else:
             st.success("已提取的关键条款均一致。若存在格式差异，系统已按非实质差异处理；仍建议审批人员完成最终确认。")
 
-        # 条款差异处置建议
         if bad or core_rows.shape[0]:
             st.markdown("""
             <div class="disposal">
@@ -485,7 +503,6 @@ elif page == "合同版本比对":
             </div>
             """, unsafe_allow_html=True)
 
-        # 印章合同编号展示
         s1 = st.session_state.get("contract_stamp_no_1", "")
         s2 = st.session_state.get("contract_stamp_no_2", "")
         if s1 or s2:
@@ -575,4 +592,190 @@ elif page == "审批信息核验":
                 ("交付日期", "交付日期", delivery_date),
             ]
             for label, k, v in checks:
-                actual =
+                actual = src.get(k, "")
+                if not actual and not v:
+                    s = "双方均未识别/未填写"
+                elif not actual or not v:
+                    s = "信息缺失"
+                elif k == "金额（元）":
+                    try:
+                        s = "一致" if abs(float(actual.replace(",", "")) - float(v.replace(",", ""))) < 0.01 else "不一致"
+                    except Exception:
+                        s = "需人工确认"
+                else:
+                    s = "一致" if normalize_for_compare(actual, label) == normalize_for_compare(v, label) else "不一致"
+                rows.append([label, actual or "未识别", v or "未填写", s])
+            st.session_state.chk = pd.DataFrame(rows, columns=["字段", "附件识别值", "审批表单值", "结果"])
+
+        if "chk" in st.session_state:
+            st.dataframe(st.session_state.chk, use_container_width=True, hide_index=True)
+            n = (st.session_state.chk["结果"] == "不一致").sum()
+            missing = (st.session_state.chk["结果"] == "信息缺失").sum()
+            if n:
+                st.error(f"发现 {n} 项不一致，请人工复核。")
+            elif missing:
+                st.warning(f"有 {missing} 项信息缺失，请补充确认。")
+            else:
+                st.success("覆盖字段核验一致，请审批人最终确认")
+            st.download_button(
+                "下载核验结果",
+                st.session_state.chk.to_csv(index=False).encode("utf-8-sig"),
+                "核验结果.csv"
+            )
+    else:
+        st.info("暂无附件识别结果。")
+
+elif page == "合同执行台账":
+    st.subheader("合同执行节点台账（自动回填 + 三单联动 + 预警关闭）")
+    st.caption("计划日期从已识别的合同/PO/Invoice自动回填；付款与质保到期日按验收日自动计算；临期黄色、逾期红色、已完成可关闭预警。")
+
+    if "milestones" not in st.session_state:
+        st.session_state.milestones = []
+
+    # 自动回填来源
+    ext_contract = st.session_state.get("contract_extract", {}) or {}
+    ext_po = st.session_state.get("pof", {}) or {}
+    ext_inv = st.session_state.get("invf", {}) or {}
+
+    auto_name = ext_contract.get("合同名称") or "办公设备采购合同"
+    auto_party = ext_contract.get("乙方/供应商") or ext_po.get("供应商/乙方") or "华东办公设备有限公司"
+    auto_delivery_str = ext_contract.get("交付时间") or ext_po.get("交付日期") or ""
+    auto_delivery = parse_date_safe(auto_delivery_str) or date.today()
+    auto_amount = ext_contract.get("合同金额") or ext_po.get("金额（元）") or ext_inv.get("金额（元）") or ""
+    auto_contract_no = st.session_state.get("contract_stamp_no_2") or st.session_state.get("contract_stamp_no") or ""
+    auto_po_no = ext_po.get("单据编号") or ""
+    auto_inv_no = ext_inv.get("单据编号") or ""
+    auto_pay_days = parse_payment_days(ext_contract.get("付款条件") or "")
+    auto_warranty_months = parse_warranty_months(ext_contract.get("质保期限") or "")
+
+    with st.form("milestone"):
+        c1, c2 = st.columns(2)
+        name = c1.text_input("合同名称", auto_name)
+        party = c2.text_input("签约方", auto_party)
+
+        c3, c4, c5 = st.columns(3)
+        delivery = c3.date_input("计划交付/验收日期", auto_delivery)
+        payment_days = c4.number_input("付款周期（验收后N日）", min_value=1, max_value=365, value=int(auto_pay_days))
+        warranty_months = c5.number_input("质保期（验收后N月）", min_value=0, max_value=120, value=int(auto_warranty_months))
+
+        c6, c7, c8 = st.columns(3)
+        contract_no = c6.text_input("合同编号（三单联动）", auto_contract_no)
+        po_no = c7.text_input("PO编号（三单联动）", auto_po_no)
+        inv_no = c8.text_input("发票号码（三单联动）", auto_inv_no)
+
+        amount = st.text_input("合同/PO金额（元）", str(auto_amount))
+        add = st.form_submit_button("加入台账（自动计算付款/质保）", type="primary")
+
+    if add:
+        payment_date = delivery + timedelta(days=int(payment_days))
+        warranty_date = delivery + timedelta(days=int(warranty_months) * 30)
+        st.session_state.milestones.append({
+            "合同名称": name,
+            "签约方": party,
+            "计划交付/验收日": delivery.isoformat(),
+            "付款到期日": payment_date.isoformat(),
+            "质保到期日": warranty_date.isoformat(),
+            "金额": amount,
+            "合同编号": contract_no,
+            "PO编号": po_no,
+            "发票号码": inv_no,
+            "交付完成": False,
+            "付款完成": False,
+            "质保完成": False,
+        })
+
+    if st.session_state.milestones:
+        st.markdown('<div class="section-title">台账列表与节点状态</div>', unsafe_allow_html=True)
+        today = date.today()
+        for idx, m in enumerate(st.session_state.milestones):
+            deliv = parse_date_safe(m["计划交付/验收日"])
+            pay = parse_date_safe(m["付款到期日"])
+            warr = parse_date_safe(m["质保到期日"])
+
+            def status_of(d, done):
+                if done:
+                    return "已完成"
+                if not d:
+                    return "未设置"
+                delta = (d - today).days
+                if delta < 0:
+                    return "逾期"
+                if delta <= 7:
+                    return "临近到期"
+                return "正常"
+
+            s_deliv = status_of(deliv, m["交付完成"])
+            s_pay = status_of(pay, m["付款完成"])
+            s_warr = status_of(warr, m["质保完成"])
+
+            with st.container(border=True):
+                r1, r2, r3, r4 = st.columns([2.2, 1.2, 1.2, 1.2])
+                r1.markdown(f"**{m['合同名称']}**  \n签约方：{m['签约方']}  \n金额：{m['金额'] or '未填写'}")
+                r2.markdown(f"交付/验收：{m['计划交付/验收日']}  \n状态：**{s_deliv}**")
+                r3.markdown(f"付款到期：{m['付款到期日']}  \n状态：**{s_pay}**")
+                r4.markdown(f"质保到期：{m['质保到期日']}  \n状态：**{s_warr}**")
+
+                l1, l2, l3 = st.columns(3)
+                link_parts = []
+                if m.get("合同编号"):
+                    link_parts.append(f"合同：{m['合同编号']}")
+                if m.get("PO编号"):
+                    link_parts.append(f"PO：{m['PO编号']}")
+                if m.get("发票号码"):
+                    link_parts.append(f"发票：{m['发票号码']}")
+                l1.caption("三单联动：" + (" ｜ ".join(link_parts) if link_parts else "未绑定编号"))
+
+                b1, b2, b3, b4 = l2.columns(4)
+                if b1.button("关闭交付预警" if not m["交付完成"] else "恢复交付", key=f"d_{idx}", use_container_width=True):
+                    st.session_state.milestones[idx]["交付完成"] = not m["交付完成"]
+                    st.rerun()
+                if b2.button("关闭付款预警" if not m["付款完成"] else "恢复付款", key=f"p_{idx}", use_container_width=True):
+                    st.session_state.milestones[idx]["付款完成"] = not m["付款完成"]
+                    st.rerun()
+                if b3.button("关闭质保预警" if not m["质保完成"] else "恢复质保", key=f"w_{idx}", use_container_width=True):
+                    st.session_state.milestones[idx]["质保完成"] = not m["质保完成"]
+                    st.rerun()
+                if b4.button("删除", key=f"x_{idx}", use_container_width=True):
+                    st.session_state.milestones.pop(idx)
+                    st.rerun()
+
+        # 汇总预警表
+        alerts = []
+        for m in st.session_state.milestones:
+            for label, ds, done in [
+                ("交付/验收", m["计划交付/验收日"], m["交付完成"]),
+                ("付款", m["付款到期日"], m["付款完成"]),
+                ("质保", m["质保到期日"], m["质保完成"]),
+            ]:
+                if done:
+                    continue
+                d = parse_date_safe(ds)
+                if not d:
+                    continue
+                delta = (d - today).days
+                if delta < 0:
+                    alerts.append([m["合同名称"], label, ds, "逾期"])
+                elif delta <= 7:
+                    alerts.append([m["合同名称"], label, ds, f"{delta}天内到期"])
+        if alerts:
+            st.warning("节点预警")
+            st.dataframe(pd.DataFrame(alerts, columns=["合同", "节点", "日期", "状态"]), hide_index=True)
+        else:
+            st.success("当前无临期或逾期节点。")
+    else:
+        st.info("暂无台账。")
+
+else:
+    st.subheader("使用说明与能力边界")
+    st.markdown("""
+**当前已实现：** 实际读取可搜索文本PDF、DOCX、XLSX、TXT；合同关键字段提取；合同评审版与用印版关键条款比对；空格、换行、全半角和常见标点归一化；Invoice/PO字段识别及表单核验；合同节点临期/逾期提示；印章图片 OCR 提取合同编号；核心付款条件强校验与处置建议；审批多字段核验；台账自动回填、自动计算付款/质保日期、状态关闭预警及三单编号绑定。
+
+**合同比对规则：** 对排版空格、换行、全半角和常见标点差异进行归一化；数字、金额、期限、否定词及条款内容仍参与比较。付款条件为核心强校验字段，出现差异强制高亮并提示阻断用印。两侧无法提取的字段显示“待人工确认”，不会直接当作内容不一致。
+
+**当前限制：** 当前使用本地关键词/正则规则，不调用大模型API；条款表达方式不符合已配置标签时可能漏提；合同条款可能跨段落或复杂表格，需人工确认；当前比对的是已提取字段，不等同于全文逐字比对或法律审查；未对接金蝶、用印系统或消息通知；扫描件OCR需安装Tesseract及中文语言包。
+
+**演示建议：** 上传 `合同评审版.docx` 和 `合同用印版.pdf`，点击“查看实质差异”可筛选付款条件差异并看到核心强校验高亮与处置建议；在 Invoice/PO 识别后进入审批信息核验可自动带出多字段；在合同执行台账可直接回填计划日期、自动算付款/质保，并关闭节点预警。
+""")
+
+st.divider()
+st.caption("AI智能审批助手 v2.2｜本地文件解析与规则核验｜识别结果仅作辅助审核，最终以原始合同及人工审查为准")
