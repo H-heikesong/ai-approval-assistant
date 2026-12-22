@@ -11,13 +11,11 @@ LEDGER_FILE = ".ledger_data.json"
 # -------------------- 页面样式 + 隐藏浮标 --------------------
 st.markdown("""
 <style>
-/* 隐藏右上角 Fork/GitHub/菜单与右下角 Streamlit 皇冠浮标 */
 [data-testid="stToolbar"]{display:none !important;}
 [data-testid="stDecoration"]{display:none !important;}
 header[data-testid="stHeader"]{display:none !important;}
 #MainMenu{display:none !important;}
 footer{display:none !important;}
-.viewerBadge_container__1QSob, .styles_viewerBadge__1yB5_{display:none !important;}
 div[class*="viewerBadge"]{display:none !important;}
 iframe[title="streamlit"]{display:none !important;}
 
@@ -52,7 +50,6 @@ iframe[title="streamlit"]{display:none !important;}
 }
 .small-note{font-size:.82rem;color:#98a6b5}
 
-/* 指标卡片 */
 div[data-testid="stMetric"]{
   position:relative;
   background:#fff;
@@ -85,11 +82,11 @@ div[data-testid="stMetric"] [data-testid="stMetricValue"]{
 div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 [data-testid="stDataFrame"]{border:1px solid #e7edf4;border-radius:10px;overflow:hidden}
 
-/* 业务处理闭环：可点击 */
+/* 工作台流程：短文案，自适应，紧凑箭头 */
 .flow-wrap{
   display:flex;
   flex-wrap:wrap;
-  gap:.5rem;
+  gap:.35rem;
   align-items:center;
   justify-content:center;
   margin:.2rem 0 .9rem;
@@ -99,8 +96,8 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  height:38px;
-  padding:0 .95rem;
+  height:36px;
+  padding:0 .9rem;
   border-radius:999px;
   background:#f4f8fd;
   border:1px solid #d5e3f2;
@@ -109,11 +106,11 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
   box-sizing:border-box;
   cursor:pointer;
   text-decoration:none;
+  white-space:nowrap;
 }
 .flow-step:hover{background:#e8f1fb;border-color:#b9cde4;text-decoration:none;color:#163b65;}
-.flow-arrow{color:#9aa8b6;font-weight:400;font-size:1rem;line-height:1;}
+.flow-arrow{color:#9aa8b6;font-weight:400;font-size:.95rem;line-height:1;margin:0 2px;}
 
-/* 产品亮点 */
 .enhance-box{
   padding:1rem 1.15rem;
   background:#f7fbff;
@@ -147,7 +144,6 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 .stamp-box{padding:.75rem 1rem;border:1px dashed #c9d7e6;background:#f8fbff;border-radius:10px;margin:.5rem 0}
 .legend-box{padding:.65rem .9rem;border:1px solid #dfe8f2;background:#fbfdff;border-radius:10px;margin:.5rem 0;color:#425b73;font-size:.9rem}
 
-/* 状态三色标签 */
 .tag-green{display:inline-block;padding:2px 9px;border-radius:999px;background:#e7f7ec;color:#1f7a3a;font-weight:600;font-size:.85rem}
 .tag-red{display:inline-block;padding:2px 9px;border-radius:999px;background:#ffe5e5;color:#b42318;font-weight:600;font-size:.85rem}
 .tag-yellow{display:inline-block;padding:2px 9px;border-radius:999px;background:#fff4d6;color:#946200;font-weight:600;font-size:.85rem}
@@ -195,24 +191,26 @@ def save_ledger(rows):
 
 # -------------------- 通用格式化 --------------------
 def fmt_money(v):
+    if v is None or str(v).strip() == "":
+        return ""
+    s = str(v).replace("¥", "").replace("￥", "").replace(",", "").strip()
     try:
-        return f"¥{float(str(v).replace(',', '')):,.2f}"
+        return f"¥{float(s):,.2f}"
     except Exception:
-        return str(v) if v else ""
+        return str(v)
+
+def parse_money(v):
+    if v is None:
+        return None
+    s = str(v).replace("¥", "").replace("￥", "").replace(",", "").strip()
+    try:
+        return float(s)
+    except Exception:
+        return None
 
 def fmt_date(s):
     d = parse_date_safe(s)
     return d.strftime("%Y-%m-%d") if d else (s or "")
-
-def status_tag(status):
-    s = str(status)
-    if "不一致" in s:
-        return f'<span class="tag-red">{s}</span>'
-    if "信息缺失" in s or "待人工确认" in s or "未识别" in s:
-        return f'<span class="tag-yellow">{s}</span>'
-    if "一致" in s:
-        return f'<span class="tag-green">{s}</span>'
-    return f'<span class="tag-gray">{s}</span>'
 
 # -------------------- 文件读取 --------------------
 def docx_text(b):
@@ -540,26 +538,28 @@ page = st.sidebar.radio(
 )
 
 if page == "工作台总览":
-    ledger = load_ledger()
-    checked_contracts = len(st.session_state.get("contract_diff", [])) if "contract_diff" in st.session_state else 0
-    # 业务指标演示值：结合当前会话与台账
-    risk_count = 1 if "contract_diff" in st.session_state and (st.session_state.contract_diff["核验结果"] == "不一致").any() else 0
-    risk_rate = f"{(risk_count / max(checked_contracts, 1) * 100):.0f}%" if checked_contracts else "—"
+    has_diff = "contract_diff" in st.session_state
+    bad_n = 0
+    core_hit = 0
+    if has_diff:
+        df0 = st.session_state.contract_diff
+        bad_n = int((df0["核验结果"] == "不一致").sum())
+        core_hit = int(((df0["核验字段"].isin(CORE_FIELDS)) & (df0["核验结果"] == "不一致")).sum())
 
     a, b, c, d = st.columns(4)
-    a.metric("累计核验合同数", f"{checked_contracts}")
-    b.metric("拦截风险数", f"{risk_count}")
-    c.metric("风险拦截率", risk_rate)
-    d.metric("累计合同核验数（台账）", f"{len(ledger)}")
+    a.metric("累计核验合同", "1 份" if has_diff else "0 份")
+    b.metric("拦截风险", f"{bad_n} 处" if has_diff else "0 处")
+    c.metric("核心条款命中", f"{core_hit} 项" if has_diff else "0 项")
+    d.metric("台账记录", f"{len(load_ledger())} 条")
 
     st.markdown('<div class="flow-title">业务处理闭环（点击节点进入对应功能）</div>', unsafe_allow_html=True)
     flow_links = [
-        ("文件上传", "合同字段提取"),
-        ("内容解析", "合同版本比对"),
-        ("字段提取", "合同版本比对"),
-        ("规则核验", "审批信息核验"),
-        ("异常提示", "Invoice/PO识别"),
-        ("人工确认", "合同执行台账"),
+        ("上传", "合同字段提取"),
+        ("解析", "合同版本比对"),
+        ("提取", "合同版本比对"),
+        ("核验", "审批信息核验"),
+        ("预警", "Invoice/PO识别"),
+        ("确认", "合同执行台账"),
     ]
     cols = st.columns(len(flow_links) * 2 - 1)
     for idx, (name, target) in enumerate(flow_links):
@@ -569,12 +569,10 @@ if page == "工作台总览":
                 st.rerun()
         if idx < len(flow_links) - 1:
             with cols[idx * 2 + 1]:
-                st.markdown('<div style="text-align:center;color:#9aa8b6;line-height:38px;">→</div>', unsafe_allow_html=True)
+                st.markdown('<div style="text-align:center;color:#9aa8b6;line-height:36px;font-weight:400;">→</div>', unsafe_allow_html=True)
 
-    # 跳转逻辑（用 radio 无法直接改值，故用 query 或提示；这里采用 session 提示 + 侧栏用户自行点，或写 js 不可控。
-    # 保持无 JS 兼容：提示当前建议页面）
     if "_go_page" in st.session_state:
-        st.info(f"请点击左侧导航进入：{st.session_state._go_page}（流程图节点已记录演示路径）")
+        st.caption(f"建议进入：{st.session_state._go_page}")
 
     st.markdown("""
     <div class="enhance-box">
@@ -596,7 +594,7 @@ if page == "工作台总览":
 
 elif page == "合同字段提取":
     st.subheader("合同关键字段识别")
-    f = st.file_uploader("上传文件", type=["pdf", "docx", "txt"])
+    f = st.file_uploader("上传文件 · 单文件不超过 200MB", type=["pdf", "docx", "txt"])
     if f and st.button("解析合同并提取关键条款", type="primary"):
         try:
             t = parse(f)
@@ -625,11 +623,6 @@ elif page == "合同字段提取":
             })
         df_fields = pd.DataFrame(rows)
 
-        def style_field_row(row):
-            if row["状态"] == "待确认":
-                return ["background-color:#fffaf0"] * len(row)
-            return [""] * len(row)
-
         edited = st.data_editor(
             df_fields,
             use_container_width=True,
@@ -651,7 +644,6 @@ elif page == "合同字段提取":
             st.success("已保存字段编辑与确认结果。")
             st.rerun()
 
-        # 低置信/待确认标记
         pending_list = [k for k, v in st.session_state.contract_extract.items() if not v]
         if pending_list:
             st.markdown(
@@ -672,7 +664,6 @@ elif page == "合同字段提取":
         csv_bytes = pd.DataFrame([st.session_state.contract_extract]).to_csv(index=False).encode("utf-8-sig")
         st.download_button("下载字段识别结果 CSV", csv_bytes, "合同关键字段.csv")
 
-        # Excel 导出
         try:
             out = io.BytesIO()
             with pd.ExcelWriter(out, engine="openpyxl") as writer:
@@ -691,9 +682,9 @@ elif page == "合同版本比对":
     st.caption("系统先对空格、换行、全半角及常见标点进行归一化，再比较关键条款；付款条件为核心强校验字段。")
     a, b = st.columns(2)
     with a:
-        f1 = st.file_uploader("① 上传评审定稿版本", type=["pdf", "docx", "txt"], key="r")
+        f1 = st.file_uploader("① 上传评审定稿版本 · 单文件不超过 200MB", type=["pdf", "docx", "txt"], key="r")
     with b:
-        f2 = st.file_uploader("② 上传用印版本", type=["pdf", "docx", "txt"], key="s")
+        f2 = st.file_uploader("② 上传用印版本 · 单文件不超过 200MB", type=["pdf", "docx", "txt"], key="s")
     if f1 and f2 and st.button("开始解析与条款核验", type="primary", use_container_width=True):
         try:
             tx, ty = parse(f1), parse(f2)
@@ -754,18 +745,18 @@ elif page == "合同版本比对":
             view.style.apply(highlight_core, axis=1),
             use_container_width=True,
             hide_index=True,
+            height=380,
             column_config={
-                "核验字段": st.column_config.TextColumn(width="medium"),
-                "评审定稿版": st.column_config.TextColumn(width="large"),
-                "用印版": st.column_config.TextColumn(width="large"),
-                "核验结果": st.column_config.TextColumn(width="medium"),
+                "核验字段": st.column_config.TextColumn(width="small"),
+                "评审定稿版": st.column_config.TextColumn(width="medium"),
+                "用印版": st.column_config.TextColumn(width="medium"),
+                "核验结果": st.column_config.TextColumn(width="small"),
                 "核心强校验": st.column_config.TextColumn(width="small"),
-                "风险级别": st.column_config.TextColumn(width="medium", help="高（核心字段差异）/ 高 / 低"),
-                "处置建议": st.column_config.TextColumn(width="large")
+                "风险级别": st.column_config.TextColumn(width="small", help="高（核心字段差异）/ 高 / 低"),
+                "处置建议": st.column_config.TextColumn(width="small")
             }
         )
 
-        # 差异行展开双栏原文高亮
         diff_rows = df[df["核验结果"] == "不一致"]
         if not diff_rows.empty:
             st.markdown('<div class="section-title">差异条款原文对照</div>', unsafe_allow_html=True)
@@ -841,9 +832,9 @@ elif page == "Invoice/PO识别":
     st.subheader("Invoice / PO 附件识别")
     a, b = st.columns(2)
     with a:
-        inv = st.file_uploader("上传文件", type=["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "txt"], key="inv")
+        inv = st.file_uploader("上传文件 · 单文件不超过 200MB", type=["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "txt"], key="inv")
     with b:
-        po = st.file_uploader("上传文件", type=["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "txt"], key="po")
+        po = st.file_uploader("上传文件 · 单文件不超过 200MB", type=["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "txt"], key="po")
 
     _, mid, _ = st.columns([1, 1.2, 1])
     with mid:
@@ -926,7 +917,6 @@ elif page == "审批信息核验":
     st.caption("数据来源：附件识别值自动取自上一步 Invoice/PO 识别结果，可手动修正；单据编号按发票/PO/合同分类型核验。")
 
     if inv or po:
-        # 预置一组不一致数据：金额被改成 130000，现场直接演示红色拦截
         default_amount = po.get("金额（元）") or inv.get("金额（元）", "")
         preset_bad_amount = "130000"
 
@@ -964,10 +954,11 @@ elif page == "审批信息核验":
                 elif not a or not b:
                     s = "信息缺失（仅单侧识别到字段）"
                 elif field_type == "amount":
-                    try:
-                        s = "一致" if abs(float(a.replace(",", "")) - float(b.replace(",", ""))) < 0.01 else "不一致"
-                    except Exception:
+                    fa, fb = parse_money(a), parse_money(b)
+                    if fa is None or fb is None:
                         s = "不一致"
+                    else:
+                        s = "一致" if abs(fa - fb) < 0.01 else "不一致"
                 else:
                     s = "一致" if normalize_for_compare(a, label) == normalize_for_compare(b, label) else "不一致"
                 rows.append([label, a or "未识别", b or "未填写", s])
@@ -1043,7 +1034,7 @@ elif page == "合同执行台账":
         '计划交付/验收日期从已识别的合同/PO 自动回填；'
         '<b>付款到期日、质保到期日均以「验收日期」为基准自动计算</b>'
         '（付款到期 = 验收日 + N 日；质保到期 = 验收日 + N 个日历月，按自然月顺延）。'
-        '状态规则：临近到期黄色、逾期红色、正常绿色、已完成关闭预警。</div>',
+        '状态规则：临近到期黄色、逾期红色、正常绿色；正常态不展示关闭按钮，仅临期/逾期出现关闭预警。</div>',
         unsafe_allow_html=True
     )
 
@@ -1071,7 +1062,7 @@ elif page == "合同执行台账":
         party = c2.text_input("供应商 / 乙方", auto_party)
 
         c3, c4, c5 = st.columns(3)
-        delivery = c3.date_input("验收日期（计划交付/验收）", auto_delivery)
+        delivery = c3.date_input("验收日期（计划交付/验收）", auto_delivery, format="YYYY-MM-DD")
         payment_days = c4.number_input("付款周期（验收后 N 日）", min_value=1, max_value=365, value=int(auto_pay_days))
         warranty_months = c5.number_input("质保期（验收后 N 月）", min_value=0, max_value=120, value=int(auto_warranty_months))
 
@@ -1080,7 +1071,7 @@ elif page == "合同执行台账":
         po_no = c7.text_input("PO 编号（三单联动）", auto_po_no)
         inv_no = c8.text_input("发票号码（三单联动）", auto_inv_no)
 
-        amount = st.text_input("合同/PO 金额（元）", fmt_money(auto_amount) if auto_amount else "")
+        amount = st.text_input("合同/PO 金额（元，支持 ¥128,000.00 或 128000）", fmt_money(auto_amount) if auto_amount else "")
         add = st.form_submit_button("加入台账（自动计算付款/质保）", type="primary")
 
     if add:
@@ -1092,7 +1083,7 @@ elif page == "合同执行台账":
             "验收日期": delivery.strftime("%Y-%m-%d"),
             "付款到期日": payment_date.strftime("%Y-%m-%d"),
             "质保到期日": warranty_date.strftime("%Y-%m-%d"),
-            "金额": amount,
+            "金额": fmt_money(amount),
             "合同编号": contract_no,
             "PO编号": po_no,
             "发票号码": inv_no,
@@ -1102,7 +1093,7 @@ elif page == "合同执行台账":
         })
         save_ledger(st.session_state.milestones)
         if not contract_no:
-            st.warning("合同编号缺失：三单联动不完整，请补充合同编号。")
+            st.warning("合同编号缺失：三单联动不完整，请补充合同编号（输入框已标黄提示）。")
 
     if st.session_state.milestones:
         st.markdown('<div class="section-title">台账列表与节点状态</div>', unsafe_allow_html=True)
@@ -1131,7 +1122,7 @@ elif page == "合同执行台账":
 
             with st.container(border=True):
                 r1, r2, r3, r4 = st.columns([2.2, 1.2, 1.2, 1.2])
-                r1.markdown(f"**{m['合同名称']}**  \n供应商 / 乙方：{m.get('供应商/乙方','')}  \n金额：{m.get('金额') or '未填写'}")
+                r1.markdown(f"**{m['合同名称']}**  \n供应商 / 乙方：{m.get('供应商/乙方','')}  \n金额：{fmt_money(m.get('金额')) or '未填写'}")
                 r2.markdown(
                     f"验收日期：{fmt_date(m.get('验收日期'))}  \n状态：<span style='padding:2px 8px;border-radius:999px;background:{bg1};color:{fg1};font-weight:600;'>{s_deliv}</span>",
                     unsafe_allow_html=True
@@ -1149,44 +1140,41 @@ elif page == "合同执行台账":
                 link_parts = []
                 if m.get("合同编号"):
                     link_parts.append(f"合同：{m['合同编号']}")
+                else:
+                    link_parts.append("⚠ 合同编号缺失")
                 if m.get("PO编号"):
                     link_parts.append(f"PO：{m['PO编号']}")
                 if m.get("发票号码"):
                     link_parts.append(f"发票：{m['发票号码']}")
                 if len(link_parts) < 3:
                     link_parts.append("⚠ 联动不完整")
-                l1.caption("三单联动：" + " ｜ ".join(link_parts))
 
-                bcols = l2.columns(4)
-                # 预警关闭按钮仅临期/逾期时出现
+                l1.markdown(
+                    "<span style='color:#b35c00;font-weight:600;'>三单联动：</span>" + " ｜ ".join(link_parts),
+                    unsafe_allow_html=True
+                )
+
+                # 预警操作按钮：正常态不显示；删除单独靠右
+                action_cols = l2.columns([1, 1, 1, 1])
                 if s_deliv in ("临近到期", "逾期"):
-                    if bcols[0].button("关闭交付预警", key=f"d_{idx}", use_container_width=True):
+                    if action_cols[0].button("关闭交付预警", key=f"d_{idx}", use_container_width=True):
                         st.session_state.milestones[idx]["交付完成"] = True
                         save_ledger(st.session_state.milestones)
                         st.rerun()
-                else:
-                    bcols[0].button("交付正常", key=f"d_{idx}", disabled=True, use_container_width=True)
-
                 if s_pay in ("临近到期", "逾期"):
-                    if bcols[1].button("关闭付款预警", key=f"p_{idx}", use_container_width=True):
+                    if action_cols[1].button("关闭付款预警", key=f"p_{idx}", use_container_width=True):
                         st.session_state.milestones[idx]["付款完成"] = True
                         save_ledger(st.session_state.milestones)
                         st.rerun()
-                else:
-                    bcols[1].button("付款正常", key=f"p_{idx}", disabled=True, use_container_width=True)
-
                 if s_warr in ("临近到期", "逾期"):
-                    if bcols[2].button("关闭质保预警", key=f"w_{idx}", use_container_width=True):
+                    if action_cols[2].button("关闭质保预警", key=f"w_{idx}", use_container_width=True):
                         st.session_state.milestones[idx]["质保完成"] = True
                         save_ledger(st.session_state.milestones)
                         st.rerun()
-                else:
-                    bcols[2].button("质保正常", key=f"w_{idx}", disabled=True, use_container_width=True)
 
-                if bcols[3].button("删除", key=f"x_{idx}", use_container_width=True):
+                if action_cols[3].button("删除", key=f"x_{idx}", use_container_width=True):
                     st.session_state.confirm_delete = idx
 
-            # 删除二次确认
             if st.session_state.get("confirm_delete") == idx:
                 st.warning(f"确认删除台账：{m['合同名称']}？")
                 cc1, cc2 = st.columns(2)
@@ -1235,7 +1223,7 @@ else:
 
     st.download_button(
         "⬇️ 下载演示合同 / Invoice / PO 示例包",
-        b"",  # 占位；如有样例文件可改为 zip 内容
+        b"",
         "演示示例包说明.txt",
         help="现场演示可直接上传你已有的 合同评审版.docx、合同用印版.pdf、Invoice_示例.xlsx、PO_示例.xlsx"
     )
@@ -1301,4 +1289,4 @@ else:
     """, unsafe_allow_html=True)
 
 st.divider()
-st.caption("AI智能审批助手 v2.4｜本地文件解析与规则核验｜识别结果仅作辅助审核，最终以原始合同及人工审查为准")
+st.caption("AI智能审批助手｜本地文件解析与规则核验｜识别结果仅作辅助审核，最终以原始合同及人工审查为准")
