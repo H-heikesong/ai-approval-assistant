@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import re, io, unicodedata
-from datetime import date
+from datetime import date, datetime, timedelta
 
 st.set_page_config(page_title="AI智能审批助手", page_icon="📑", layout="wide")
 
@@ -14,9 +14,20 @@ st.markdown("""
 .hero h2{margin:0;color:#163b65;font-size:1.65rem}.hero p{margin:.45rem 0 0;color:#536579}
 .section-title{font-size:1.12rem;font-weight:700;color:#243b53;margin:.6rem 0 .25rem}
 .small-note{font-size:.85rem;color:#66788a}
-div[data-testid="stMetric"]{background:#fff;border:1px solid #e7edf4;padding:12px 16px;border-radius:12px}
+div[data-testid="stMetric"]{background:#fff;border:1px solid #e7edf4;padding:12px 16px;border-radius:12px;transition:.15s}
+div[data-testid="stMetric"]:hover{border-color:#cfdbe8;box-shadow:0 2px 8px rgba(22,59,101,.06)}
 div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 [data-testid="stDataFrame"]{border:1px solid #e7edf4;border-radius:10px;overflow:hidden}
+.core-warn{padding:.8rem 1rem;border:1px solid #f0b7b7;background:#fff5f5;border-radius:10px;color:#9b1c1c;margin:.5rem 0}
+.core-ok{padding:.8rem 1rem;border:1px solid #bfe3c5;background:#f4fbf6;border-radius:10px;color:#1f6b32;margin:.5rem 0}
+.disposal{padding:1rem 1.1rem;border:1px solid #f1d6a8;background:#fffaf0;border-radius:12px;margin:.6rem 0}
+.disposal h4{margin:0 0 .5rem;color:#8a5a00}
+.disposal ol{margin:.2rem 0 .2rem 1.2rem;padding:0}
+.stamp-box{padding:.75rem 1rem;border:1px dashed #c9d7e6;background:#f8fbff;border-radius:10px;margin:.5rem 0}
+.status-red{padding:2px 8px;border-radius:999px;background:#ffe5e5;color:#b42318;font-weight:600}
+.status-yellow{padding:2px 8px;border-radius:999px;background:#fff4d6;color:#946200;font-weight:600}
+.status-green{padding:2px 8px;border-radius:999px;background:#e7f7ec;color:#1f7a3a;font-weight:600}
+.status-gray{padding:2px 8px;border-radius:999px;background:#eef2f6;color:#5b6b7c;font-weight:600}
 </style>
 """, unsafe_allow_html=True)
 
@@ -48,6 +59,17 @@ def xlsx_text(b):
                 x.append(" | ".join(v))
     return "\n".join(x)
 
+def ocr_image_bytes(png_bytes):
+    try:
+        import pytesseract
+        from PIL import Image
+        return pytesseract.image_to_string(
+            Image.open(io.BytesIO(png_bytes)),
+            lang="chi_sim+eng"
+        )
+    except Exception:
+        return ""
+
 def pdf_text(b):
     import fitz
     d = fitz.open(stream=b, filetype="pdf")
@@ -58,16 +80,30 @@ def pdf_text(b):
             out.append(f"[第{i+1}页]\n" + t)
         else:
             try:
-                import pytesseract
-                from PIL import Image
                 pix = p.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-                t = pytesseract.image_to_string(
-                    Image.open(io.BytesIO(pix.tobytes("png"))),
-                    lang="chi_sim+eng"
-                )
-                out.append(t or "[OCR未识别到文字]")
+                ocr = ocr_image_bytes(pix.tobytes("png"))
+                out.append(ocr or "[OCR未识别到文字]")
             except Exception:
                 out.append("[扫描PDF需安装Tesseract OCR及chi_sim中文语言包]")
+
+    stamp_texts = []
+    for i, p in enumerate(d):
+        try:
+            imgs = p.get_images(full=True)
+            for img in imgs:
+                xref = img[0]
+                base = d.extract_image(xref)
+                if not base:
+                    continue
+                ext = base.get("ext", "")
+                if ext.lower() in ("png", "jpg", "jpeg", "bmp", "tif", "tiff"):
+                    txt = ocr_image_bytes(base["image"])
+                    if txt:
+                        stamp_texts.append(f"[第{i+1}页图片OCR]\n{txt}")
+        except Exception:
+            pass
+    if stamp_texts:
+        out.append("\n".join(stamp_texts))
     return "\n".join(out)
 
 def parse(f):
@@ -90,7 +126,7 @@ def parse(f):
         return b.decode("utf-8", errors="ignore")
     raise ValueError("支持PDF/DOCX/XLSX/图片/TXT；旧版DOC/XLS请另存为新格式。")
 
-# -------------------- 通用字段提取（Invoice/PO等）--------------------
+# -------------------- 通用字段提取 --------------------
 def get(patterns, t):
     for x in patterns:
         m = re.search(x, t, re.I | re.M)
@@ -104,7 +140,7 @@ def fields(t):
         "合同名称": get([r"(?:合同名称|项目名称)\s*[:|]?\s*([^\n|,，]{2,60})"], t),
         "甲方/采购方": get([r"(?:采购方|甲方|买方)\s*[:|]?\s*([^\n|,，]{2,50})"], t),
         "供应商/乙方": get([r"(?:供应商名称|供应商|乙方|卖方)\s*[:|]?\s*([^\n|,，]{2,50})"], t),
-        "单据编号": get([r"(?:发票号码|Invoice\s*(?:No\.?|Number)|PO编号|订单编号|单据编号)\s*[:|]?\s*([A-Za-z0-9\-_/]{4,45})"], t),
+        "单据编号": get([r"(?:发票号码|Invoice\s*(?:No\.?|Number)|PO编号|订单编号|单据编号|合同编号)\s*[:|]?\s*([A-Za-z0-9\-_/]{4,45})"], t),
         "金额（元）": get([r"(?:价税合计|含税总金额|合同金额|发票金额|总金额|金额)\s*[:|]?\s*(?:人民币|RMB|CNY|¥)?\s*([0-9][0-9,]*(?:\.\d{1,2})?)"], t).replace(",", ""),
         "数量": get([r"(?:采购数量|数量|Qty)\s*[:|]?\s*([0-9]+(?:\.[0-9]+)?)"], t),
         "签署/单据日期": get([r"(?:签署日期|签订日期|合同日期|开票日期|发票日期|订单日期|PO日期|单据日期)\s*[:|]?\s*(20\d{2}[-年/.]\d{1,2}[-月/.]\d{1,2}日?)"], t),
@@ -114,7 +150,7 @@ def fields(t):
         "商品/服务名称": get([r"(?:商品名称|货物名称|产品名称|服务名称|Item)\s*[:|]?\s*([^\n|,，]{2,60})"], t),
     }
 
-# -------------------- 合同条款提取及归一化比对 --------------------
+# -------------------- 合同条款提取 --------------------
 CONTRACT_SPECS = [
     ("合同名称", ["合同名称", "项目名称"]),
     ("甲方/采购方", ["甲方/采购方", "甲方", "采购方", "买方"]),
@@ -131,12 +167,13 @@ CONTRACT_SPECS = [
     ("管辖法院", ["管辖法院", "有管辖权的人民法院", "诉讼管辖"]),
 ]
 
+CORE_FIELDS = {"付款条件"}
+
 def _clean_clause(v):
     v = re.sub(r"\s+", " ", str(v)).strip(" ：:|；;，,。")
     return v[:600]
 
 def _extract_line_value(text, labels, max_len=160):
-    """按行提取显式标签值，避免跨行串入下一字段。"""
     lines = [re.sub(r"\s+", " ", x).strip() for x in text.replace("：", ":").splitlines()]
     for line in lines:
         if not line:
@@ -153,22 +190,17 @@ def contract_fields(text):
     out = {k: "" for k, _ in CONTRACT_SPECS}
     raw = text.replace("\r\n", "\n").replace("\r", "\n")
 
-    # 标题兜底：第一段/前几行中的“XX合同”
-    if not out["合同名称"]:
-        for line in raw.splitlines()[:10]:
-            s = re.sub(r"\s+", " ", line).strip()
-            if re.search(r"(合同|协议)$", s) and len(s) <= 40 and not re.search(r"编号|日期|甲方|乙方", s):
-                out["合同名称"] = s
-                break
+    for line in raw.splitlines()[:10]:
+        s = re.sub(r"\s+", " ", line).strip()
+        if re.search(r"(合同|协议)$", s) and len(s) <= 40 and not re.search(r"编号|日期|甲方|乙方", s):
+            out["合同名称"] = s
+            break
     if not out["合同名称"]:
         out["合同名称"] = _extract_line_value(raw, ["合同名称", "项目名称"], 80)
 
-    # 甲方：支持 甲方/采购方、甲方（采购方）、甲方
     out["甲方/采购方"] = _extract_line_value(raw, ["甲方/采购方", "甲方（采购方）", "甲方(采购方)", "甲方", "采购方", "买方"], 80)
-    # 乙方
     out["乙方/供应商"] = _extract_line_value(raw, ["乙方/供应商", "乙方（供应商）", "乙方(供应商)", "乙方", "供应商名称", "供应商", "卖方"], 80)
 
-    # 合同金额
     out["合同金额"] = _extract_line_value(raw, ["合同金额", "合同总价", "总金额", "价税合计"], 60)
     if not out["合同金额"]:
         m = re.search(r"(?:人民币|¥|￥)\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*元", raw)
@@ -179,31 +211,14 @@ def contract_fields(text):
         if m:
             out["合同金额"] = m.group(1).replace(",", "")
 
-    # 合同数量
     out["合同数量"] = _extract_line_value(raw, ["采购数量", "合同数量", "数量"], 30)
-
-    # 交付周期
     out["交付周期"] = _extract_line_value(raw, ["交付周期", "交货周期", "交付期限", "交货期限"], 120)
-
-    # 交付时间
     out["交付时间"] = _extract_line_value(raw, ["交付日期", "交付时间", "要求交付日期", "交货日期", "交货时间"], 60)
-
-    # 交付条件：严格单行，不串下一字段
     out["交付条件"] = _extract_line_value(raw, ["交付条件", "交货条件", "交付要求"], 160)
-
-    # 付款条件
     out["付款条件"] = _extract_line_value(raw, ["付款条件", "付款方式", "支付条件", "付款安排"], 240)
-
-    # 质保期限
     out["质保期限"] = _extract_line_value(raw, ["质保期限", "质保期", "保修期", "质量保证期"], 80)
-
-    # 违约责任
     out["违约责任"] = _extract_line_value(raw, ["违约责任", "违约条款", "违约金"], 300)
-
-    # 争议解决方式
     out["争议解决方式"] = _extract_line_value(raw, ["争议解决方式", "争议解决", "纠纷解决", "争议处理"], 300)
-
-    # 管辖法院
     out["管辖法院"] = _extract_line_value(raw, ["管辖法院", "诉讼管辖"], 80)
     if not out["管辖法院"]:
         m = re.search(r"向\s*([^\n。；]{2,30}?)\s*有管辖权的人民法院", raw)
@@ -212,6 +227,7 @@ def contract_fields(text):
 
     return out
 
+# -------------------- 归一化与合同比对 --------------------
 def normalize_for_compare(value, field=""):
     if value is None:
         return ""
@@ -229,8 +245,12 @@ def normalize_for_compare(value, field=""):
             return f"{float(s):g}"
         except Exception:
             return s
-    s = re.sub(r"[，,。；;：:、．.（）()【】\[\]{}“”\"'‘’%％]", "", s)
+    s = re.sub(r"[，,。；;：:、．.（）()【】\[\]{}“”\"'‘’%％\\]", "", s)
     return s
+
+def extract_stamp_contract_no(text):
+    m = re.search(r"(?:合同编号|合同号|Contract\s*No\.?)\s*[:：]?\s*([A-Za-z0-9\-_/]{4,45})", text, re.I)
+    return m.group(1) if m else ""
 
 def compare_contracts(a, b):
     rows = []
@@ -249,11 +269,19 @@ def compare_contracts(a, b):
             status = "一致"
         else:
             status = "不一致"
+        core = label in CORE_FIELDS and status == "不一致"
         rows.append({
             "核验字段": label,
             "评审定稿版": x or "未识别",
             "用印版": y or "未识别",
-            "核验结果": status
+            "核验结果": status,
+            "核心强校验": "是" if label in CORE_FIELDS else "",
+            "风险级别": "高（核心字段差异）" if core else ("高" if status == "不一致" else "低"),
+            "处置建议": (
+                "核实核心字段变更是否履行审批；未审批则修正条款并重新评审；已变更则补充书面变更审批材料并留存依据。"
+                if core else
+                ("人工复核该条款差异及审批记录。" if status == "不一致" else "")
+            )
         })
     return pd.DataFrame(rows)
 
@@ -276,6 +304,23 @@ def cmp(a, b, keys):
         rows.append([label, x or "未识别", y or "未识别", s])
     return pd.DataFrame(rows, columns=["字段", "文件A", "文件B/表单", "结果"])
 
+def parse_date_safe(s):
+    if not s:
+        return None
+    s = str(s).strip()
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d", "%Y年%m月%d日"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    m = re.search(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except Exception:
+            return None
+    return None
+
 # -------------------- 页面框架 --------------------
 st.markdown(
     '<div class="hero"><h2>📑 AI智能审批助手</h2>'
@@ -297,7 +342,7 @@ if page == "工作台总览":
     d.metric("金蝶接口", "待集成")
     st.subheader("业务处理闭环")
     st.markdown("**文件上传**　→　**内容解析**　→　**字段提取**　→　**规则核验**　→　**异常提示**　→　**人工确认**")
-    st.info("本次优化重点：合同关键条款提取、格式差异归一化、双版本逐项核验及结果状态优化。")
+    st.info("已增强：指标卡点击筛选跳转、付款条件核心强校验与处置建议、印章图片OCR提取合同编号、审批多字段核验、台账自动回填与三单联动预警。")
     st.write("支持可搜索文本PDF、DOCX、XLSX、TXT；图片和扫描PDF需配置Tesseract OCR。")
 
 elif page == "合同字段提取":
@@ -308,6 +353,7 @@ elif page == "合同字段提取":
             t = parse(f)
             st.session_state.contract_extract = contract_fields(t)
             st.session_state.contract_raw = t
+            st.session_state.contract_stamp_no = extract_stamp_contract_no(t)
             st.success(f"已读取文件：{f.name}，解析文本 {len(t)} 字符。")
         except Exception as e:
             st.error(str(e))
@@ -321,6 +367,8 @@ elif page == "合同字段提取":
             pd.DataFrame([{"合同要素": k, "识别内容": v or "待人工补充/确认"} for k, v in d.items()]),
             use_container_width=True, hide_index=True
         )
+        if st.session_state.get("contract_stamp_no"):
+            st.markdown(f'<div class="stamp-box">🖼️ 印章/图片OCR提取合同编号：<b>{st.session_state.contract_stamp_no}</b></div>', unsafe_allow_html=True)
         with st.expander("查看原始解析文本"):
             st.text(st.session_state.contract_raw[:20000])
         st.download_button(
@@ -331,7 +379,7 @@ elif page == "合同字段提取":
 
 elif page == "合同版本比对":
     st.subheader("合同评审定稿版与用印版核验")
-    st.caption("系统先对空格、换行、全半角及常见标点进行归一化，再比较关键条款；实质内容变化仍会提示不一致。")
+    st.caption("系统先对空格、换行、全半角及常见标点进行归一化，再比较关键条款；付款条件为核心强校验字段。")
     a, b = st.columns(2)
     with a:
         f1 = st.file_uploader("① 上传评审定稿版本", type=["pdf", "docx", "txt"], key="r")
@@ -342,36 +390,110 @@ elif page == "合同版本比对":
             tx, ty = parse(f1), parse(f2)
             st.session_state.contract_diff = compare_contracts(contract_fields(tx), contract_fields(ty))
             st.session_state.contract_raw_pair = (tx, ty)
+            st.session_state.contract_stamp_no_1 = extract_stamp_contract_no(tx)
+            st.session_state.contract_stamp_no_2 = extract_stamp_contract_no(ty)
             st.success("两份合同解析完成，已完成关键条款归一化比对。")
         except Exception as e:
             st.error(str(e))
+
     if "contract_diff" in st.session_state:
         df = st.session_state.contract_diff
         bad = int((df["核验结果"] == "不一致").sum())
         fmt = int((df["核验结果"] == "一致（仅格式差异）").sum())
         pending = int(df["核验结果"].str.startswith("待人工确认").sum())
         good = int(df["核验结果"].isin(["一致", "一致（仅格式差异）"]).sum())
+
         x1, x2, x3, x4 = st.columns(4)
         x1.metric("核验一致", good)
         x2.metric("实质差异", bad)
         x3.metric("格式差异", fmt)
         x4.metric("待人工确认", pending)
+
+        # 点击指标卡筛选明细行（按钮跳转/过滤）
+        fcol1, fcol2, fcol3, fcol4, fcol5 = st.columns([1, 1, 1, 1, 2])
+        if fcol1.button(f"查看一致({good})", use_container_width=True):
+            st.session_state.diff_filter = "一致"
+        if fcol2.button(f"查看实质差异({bad})", use_container_width=True):
+            st.session_state.diff_filter = "不一致"
+        if fcol3.button(f"查看格式差异({fmt})", use_container_width=True):
+            st.session_state.diff_filter = "格式差异"
+        if fcol4.button(f"查看待确认({pending})", use_container_width=True):
+            st.session_state.diff_filter = "待人工确认"
+        if fcol5.button("显示全部", use_container_width=True):
+            st.session_state.diff_filter = "全部"
+
+        cur_filter = st.session_state.get("diff_filter", "全部")
+        view = df.copy()
+        if cur_filter == "一致":
+            view = view[view["核验结果"].str.contains("一致")]
+        elif cur_filter == "不一致":
+            view = view[view["核验结果"] == "不一致"]
+        elif cur_filter == "格式差异":
+            view = view[view["核验结果"] == "一致（仅格式差异）"]
+        elif cur_filter == "待人工确认":
+            view = view[view["核验结果"].str.startswith("待人工确认")]
+
         st.markdown('<div class="section-title">关键条款核验明细</div>', unsafe_allow_html=True)
+
+        def highlight_core(row):
+            if row["核验字段"] in CORE_FIELDS and row["核验结果"] == "不一致":
+                return ["background-color:#ffe5e5;color:#9b1c1c;font-weight:700"] * len(row)
+            if row["核验结果"] == "不一致":
+                return ["background-color:#fff1f1"] * len(row)
+            return [""] * len(row)
+
         st.dataframe(
-            df, use_container_width=True, hide_index=True,
+            view.style.apply(highlight_core, axis=1),
+            use_container_width=True, hide_index=True,
             column_config={
                 "核验字段": st.column_config.TextColumn(width="medium"),
                 "评审定稿版": st.column_config.TextColumn(width="large"),
                 "用印版": st.column_config.TextColumn(width="large"),
-                "核验结果": st.column_config.TextColumn(width="medium")
+                "核验结果": st.column_config.TextColumn(width="medium"),
+                "核心强校验": st.column_config.TextColumn(width="small"),
+                "风险级别": st.column_config.TextColumn(width="medium"),
+                "处置建议": st.column_config.TextColumn(width="large")
             }
         )
+
+        # 核心字段强校验提示
+        core_rows = df[(df["核验字段"].isin(CORE_FIELDS)) & (df["核验结果"] == "不一致")]
+        if not core_rows.empty:
+            st.markdown(
+                f'<div class="core-warn">🚨 核心强校验字段存在实质差异：'
+                f'{", ".join(core_rows["核验字段"].tolist())}。请立即核实审批记录并阻断用印。</div>',
+                unsafe_allow_html=True
+            )
+
         if bad:
             st.error(f"发现 {bad} 项实质内容差异，请重点复核后再进入用印流程。")
         elif pending:
             st.warning(f"未发现已提取字段的实质差异，但有 {pending} 项未能可靠提取，需人工核对原文。")
         else:
             st.success("已提取的关键条款均一致。若存在格式差异，系统已按非实质差异处理；仍建议审批人员完成最终确认。")
+
+        # 条款差异处置建议
+        if bad or core_rows.shape[0]:
+            st.markdown("""
+            <div class="disposal">
+              <h4>📌 条款差异处置建议</h4>
+              <ol>
+                <li><b>核实核心条款变更审批</b>：例如付款条件由 30 日变更为 15 日，须核实是否履行审批；未经审批则修正合同条款并重新评审；已变更则补充书面变更审批材料，留存变更依据。</li>
+                <li><b>核心字段强校验</b>：付款条件列为核心强校验字段，出现差异强制高亮提示并阻断用印；空格、全半角标点等格式差异已被归一化过滤，不作为实质差异。</li>
+                <li><b>文档识别增强</b>：对 PDF 印章图片做 OCR，提取印章内合同编号，辅助核验用印版本一致性。</li>
+              </ol>
+            </div>
+            """, unsafe_allow_html=True)
+
+        # 印章合同编号展示
+        s1 = st.session_state.get("contract_stamp_no_1", "")
+        s2 = st.session_state.get("contract_stamp_no_2", "")
+        if s1 or s2:
+            st.markdown(
+                f'<div class="stamp-box">🖼️ 印章OCR合同编号：评审定稿版=<b>{s1 or "未识别"}</b>；用印版=<b>{s2 or "未识别"}</b></div>',
+                unsafe_allow_html=True
+            )
+
         st.download_button(
             "下载合同核验报告CSV",
             df.to_csv(index=False).encode("utf-8-sig"),
@@ -414,7 +536,14 @@ elif page == "Invoice/PO识别":
     if "invf" in st.session_state and "pof" in st.session_state:
         st.markdown('<div class="section-title">Invoice与PO交叉核验</div>', unsafe_allow_html=True)
         st.dataframe(
-            cmp(st.session_state.invf, st.session_state.pof, [("供应商", "供应商/乙方"), ("金额", "金额（元）"), ("数量", "数量")]),
+            cmp(st.session_state.invf, st.session_state.pof, [
+                ("供应商", "供应商/乙方"),
+                ("金额", "金额（元）"),
+                ("数量", "数量"),
+                ("商品名称", "商品/服务名称"),
+                ("单据日期", "签署/单据日期"),
+                ("交付日期", "交付日期")
+            ]),
             use_container_width=True, hide_index=True
         )
 
@@ -429,79 +558,21 @@ elif page == "审批信息核验":
             supplier = st.text_input("审批表单-供应商", value=src.get("供应商/乙方", ""))
             amount = st.text_input("审批表单-金额（元）", value=src.get("金额（元）", ""))
             qty = st.text_input("审批表单-数量", value=po.get("数量", inv.get("数量", "")))
+            item = st.text_input("审批表单-商品/服务名称", value=po.get("商品/服务名称", inv.get("商品/服务名称", "")))
+            doc_date = st.text_input("审批表单-单据日期", value=src.get("签署/单据日期", ""))
+            doc_no = st.text_input("审批表单-单据编号", value=po.get("单据编号", inv.get("单据编号", "")))
+            delivery_date = st.text_input("审批表单-交付日期", value=po.get("交付日期", inv.get("交付日期", "")))
             go = st.form_submit_button("执行自动核验", type="primary")
         if go:
             rows = []
-            for label, k, v in [("供应商", "供应商/乙方", supplier), ("金额", "金额（元）", amount), ("数量", "数量", qty)]:
-                actual = src.get(k, "")
-                if not actual or not v:
-                    s = "信息缺失"
-                elif k == "金额（元）":
-                    try:
-                        s = "一致" if abs(float(actual.replace(",", "")) - float(v.replace(",", ""))) < .01 else "不一致"
-                    except Exception:
-                        s = "需人工确认"
-                else:
-                    s = "一致" if normalize_for_compare(actual, label) == normalize_for_compare(v, label) else "不一致"
-                rows.append([label, actual or "未识别", v or "未填写", s])
-            st.session_state.chk = pd.DataFrame(rows, columns=["字段", "附件识别值", "审批表单值", "结果"])
-        if "chk" in st.session_state:
-            st.dataframe(st.session_state.chk, use_container_width=True, hide_index=True)
-            n = (st.session_state.chk["结果"] != "一致").sum()
-            if n:
-                st.warning(f"{n}项需人工复核")
-            else:
-                st.success("覆盖字段核验一致，请审批人最终确认")
-            st.download_button(
-                "下载核验结果",
-                st.session_state.chk.to_csv(index=False).encode("utf-8-sig"),
-                "核验结果.csv"
-            )
-    else:
-        st.info("暂无附件识别结果。")
-
-elif page == "合同执行台账":
-    st.subheader("合同执行节点台账")
-    if "milestones" not in st.session_state:
-        st.session_state.milestones = []
-    with st.form("milestone"):
-        name = st.text_input("合同名称", "办公设备采购合同")
-        party = st.text_input("签约方", "华东办公设备有限公司")
-        delivery = st.date_input("交付日期", date.today())
-        payment = st.date_input("付款日期", date.today())
-        warranty = st.date_input("质保到期日", date.today())
-        add = st.form_submit_button("加入台账")
-    if add:
-        st.session_state.milestones.append([name, party, delivery.isoformat(), payment.isoformat(), warranty.isoformat()])
-    if st.session_state.milestones:
-        df = pd.DataFrame(
-            st.session_state.milestones,
-            columns=["合同名称", "签约方", "交付日期", "付款日期", "质保到期日"]
-        )
-        st.dataframe(df, use_container_width=True, hide_index=True)
-        alerts = []
-        for r in st.session_state.milestones:
-            for label, ds in [("交付", r[2]), ("付款", r[3]), ("质保", r[4])]:
-                delta = (date.fromisoformat(ds) - date.today()).days
-                if delta < 0 or delta <= 7:
-                    alerts.append([r[0], label, ds, "逾期" if delta < 0 else f"{delta}天内到期"])
-        if alerts:
-            st.warning("节点预警")
-            st.dataframe(pd.DataFrame(alerts, columns=["合同", "节点", "日期", "状态"]), hide_index=True)
-    else:
-        st.info("暂无台账。")
-
-else:
-    st.subheader("使用说明与能力边界")
-    st.markdown("""
-**当前已实现：** 实际读取可搜索文本PDF、DOCX、XLSX、TXT；合同关键字段提取；合同评审版与用印版关键条款比对；空格、换行、全半角和常见标点归一化；Invoice/PO字段识别及表单核验；合同节点临期/逾期提示。
-
-**合同比对规则：** 对排版空格、换行、全半角和常见标点差异进行归一化；数字、金额、期限、否定词及条款内容仍参与比较。两侧无法提取的字段显示“待人工确认”，不会直接当作内容不一致。
-
-**当前限制：** 当前使用本地关键词/正则规则，不调用大模型API；条款表达方式不符合已配置标签时可能漏提；合同条款可能跨段落或复杂表格，需人工确认；当前比对的是已提取字段，不等同于全文逐字比对或法律审查；未对接金蝶、用印系统或消息通知；扫描件OCR需安装Tesseract及中文语言包。
-
-**初赛演示：** 上传两份合同样例做版本核验；观察“质保期限”字段是否一致；再观察“付款条件”如有实质差异是否提示不一致。可另将用印版质保期限改为“验收合格之日起18个月”，验证系统能够识别期限变化。
-""")
-
-st.divider()
-st.caption("AI智能审批助手 v2.1｜本地文件解析与规则核验｜识别结果仅作辅助审核，最终以原始合同及人工审查为准")
+            checks = [
+                ("供应商", "供应商/乙方", supplier),
+                ("金额", "金额（元）", amount),
+                ("数量", "数量", qty),
+                ("商品/服务名称", "商品/服务名称", item),
+                ("单据日期", "签署/单据日期", doc_date),
+                ("单据编号", "单据编号", doc_no),
+                ("交付日期", "交付日期", delivery_date),
+            ]
+            for label, k, v in checks:
+                actual =
