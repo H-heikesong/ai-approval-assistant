@@ -82,7 +82,6 @@ div[data-testid="stMetric"] [data-testid="stMetricValue"]{
 div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 [data-testid="stDataFrame"]{border:1px solid #e7edf4;border-radius:10px;overflow:hidden}
 
-/* 工作台流程：短文案，自适应，紧凑箭头 */
 .flow-wrap{
   display:flex;
   flex-wrap:wrap;
@@ -136,7 +135,7 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
 }
 .enhance-sub{font-size:.84rem;color:#6c7f92}
 
-.core-warn{padding:.9rem 1rem;border:1px solid #e6a3a3;background:#fff4f4;border-radius:10px;color:#9b1c1c;margin:.7rem 0;font-weight:600}
+.core-warn{padding:.8rem 1rem;border:1px solid #e6a3a3;background:#fff4f4;border-radius:10px;color:#9b1c1c;margin:.7rem 0;font-weight:600}
 .core-ok{padding:.8rem 1rem;border:1px solid #bfe3c5;background:#f4fbf6;border-radius:10px;color:#1f6b32;margin:.5rem 0}
 .disposal{padding:1rem 1.1rem;border:1px solid #f1d6a8;background:#fffaf0;border-radius:12px;margin:.6rem 0}
 .disposal h4{margin:0 0 .5rem;color:#8a5a00}
@@ -169,6 +168,7 @@ div.stButton>button[kind="primary"]{border-radius:8px;font-weight:650}
   font-weight:600;
   margin:.6rem 0;
 }
+mark.diff-hl{background:#ffe08a;color:#7a1f1f;padding:0 3px;border-radius:3px;font-weight:700;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -525,6 +525,33 @@ def parse_payment_days(s):
 def add_months_calendar(d, months):
     return d + relativedelta(months=int(months))
 
+def highlight_diff_fragments(left, right):
+    """只高亮差异核心片段，例如 30日 / 15日"""
+    l = str(left or "")
+    r = str(right or "")
+
+    m1 = re.search(r"(\d+\s*(?:日|天|个?月|个?工作日|%|％|元))", l)
+    m2 = re.search(r"(\d+\s*(?:日|天|个?月|个?工作日|%|％|元))", r)
+
+    def mark(text, token):
+        if not token:
+            return text
+        return re.sub(re.escape(token), f"<mark class='diff-hl'>{token}</mark>", text, count=1)
+
+    if m1 and m2 and m1.group(1) != m2.group(1):
+        return mark(l, m1.group(1)), mark(r, m2.group(1))
+
+    # fallback：差异首段非共同字符
+    i = 0
+    while i < min(len(l), len(r)) and l[i] == r[i]:
+        i += 1
+    if i < len(l) or i < len(r):
+        lt = l[i:i+12] if i < len(l) else ""
+        rt = r[i:i+12] if i < len(r) else ""
+        return mark(l, lt), mark(r, rt)
+
+    return l, r
+
 # -------------------- 页面框架 --------------------
 st.markdown(
     '<div class="hero"><h2>📑 AI智能审批助手</h2>'
@@ -532,12 +559,83 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+# 使用说明放左侧第一个
 page = st.sidebar.radio(
     "功能导航",
-    ["工作台总览", "合同字段提取", "合同版本比对", "Invoice/PO识别", "审批信息核验", "合同执行台账", "使用说明"]
+    ["使用说明", "工作台总览", "合同字段提取", "合同版本比对", "Invoice/PO识别", "审批信息核验", "合同执行台账"]
 )
 
-if page == "工作台总览":
+if page == "使用说明":
+    st.subheader("使用说明与能力边界")
+
+    st.markdown("### 🚀 3 步上手流程")
+    c1, c2, c3 = st.columns(3)
+    c1.info("① 上传\n\n合同 / Invoice / PO")
+    c2.info("② 识别比对\n\n字段提取与版本核验")
+    c3.info("③ 确认回填\n\n审批核验与履约台账")
+
+    st.caption("示例文件由线下提供：合同评审版、合同用印版、Invoice 示例、PO 示例。上传后可复现付款条件 30日→15日 拦截、质保 12个月 格式差异、Invoice/PO 交叉核验一致。")
+
+    st.markdown("""
+    <div class="highlight-bar">✨ 核心亮点：付款条件强校验 —— 自动拦截篡改付款期限，核心字段差异强制高亮并阻断用印。</div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("""
+    <div class="info-card">
+      <h4>✅ 已实现</h4>
+      <p>可搜索文本 PDF、DOCX、XLSX、TXT 本地解析；合同关键字段提取；评审版与用印版关键条款比对；空格、换行、全半角、常见标点归一化；Invoice/PO 字段识别及表单核验；合同节点临期/逾期提示；印章图片 OCR 提取合同编号；付款条件核心强校验与处置建议；审批多字段核验（发票号 / PO 号 / 合同号分类型比对）；台账自动回填、按验收日计算付款/质保、预警关闭及三单编号绑定。</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("""
+    <div class="info-card">
+      <h4>📐 比对规则</h4>
+      <p>排版空格、换行、全半角和常见标点差异进行归一化；数字、金额、期限、否定词及条款内容仍参与比较。付款条件为核心强校验字段，出现差异强制高亮并提示阻断用印。</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("### 状态口径（三色表）")
+    rule_df = pd.DataFrame([
+        {"状态": "一致", "规则说明": "两侧值相同（或仅格式差异且归一化后相同）"},
+        {"状态": "不一致", "规则说明": "两侧值不同，需人工复核"},
+        {"状态": "信息缺失", "规则说明": "仅单侧识别到字段或双方均未识别，不等同于不一致"},
+    ])
+    st.dataframe(
+        rule_df.style.apply(
+            lambda r: (
+                ["background-color:#f4fbf6;color:#1f7a3a"] * 2 if r["状态"] == "一致"
+                else ["background-color:#fff1f1;color:#b42318"] * 2 if r["状态"] == "不一致"
+                else ["background-color:#fffaf0;color:#946200"] * 2
+            ), axis=1
+        ),
+        use_container_width=True,
+        hide_index=True
+    )
+    st.caption("特别强调：信息缺失不等同于不一致，仅表示字段未在单侧识别到，需人工补录或核对原文。")
+
+    st.markdown("""
+    <div class="info-card">
+      <h4>📅 台账口径</h4>
+      <p>付款到期、质保到期均以验收日期为基准计算；质保到期按自然月顺延（如验收日 2027-01-15、质保 12 个月 → 2028-01-15）。临近到期黄色、逾期红色、正常绿色，点击关闭预警后清除对应预警。</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("""
+    <div class="info-card">
+      <h4>🧭 设计取舍与下一步规划</h4>
+      <p><b>设计取舍：</b>采用本地规则解析，不调用外部大模型 API，数据不出内网；复杂非标准条款可能需要人工确认。</p>
+      <p><b>下一步规划：</b>对接金蝶合同审批系统、用印系统与消息通知，支持审批结果自动回写与用印自动发起。</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("""
+    <div class="info-card">
+      <h4>⚙️ 环境要求</h4>
+      <p>图片与扫描 PDF OCR 需安装 Tesseract OCR 及简体中文语言包；旧版 DOC/XLS 请先另存为 DOCX/XLSX。</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+elif page == "工作台总览":
     has_diff = "contract_diff" in st.session_state
     bad_n = 0
     core_hit = 0
@@ -692,6 +790,7 @@ elif page == "合同版本比对":
             st.session_state.contract_raw_pair = (tx, ty)
             st.session_state.contract_stamp_no_1 = extract_stamp_contract_no(tx)
             st.session_state.contract_stamp_no_2 = extract_stamp_contract_no(ty)
+            st.session_state.release_confirm = False
             st.success("两份合同解析完成，已完成关键条款归一化比对。")
         except Exception as e:
             st.error(str(e))
@@ -763,29 +862,48 @@ elif page == "合同版本比对":
             for _, r in diff_rows.iterrows():
                 label = r["核验字段"]
                 with st.expander(f"展开对照：{label}", expanded=(label in CORE_FIELDS)):
+                    left_txt = str(r["评审定稿版"])
+                    right_txt = str(r["用印版"])
+                    l_hl, r_hl = highlight_diff_fragments(left_txt, right_txt)
                     left, right = st.columns(2)
                     with left:
                         st.markdown("**评审定稿版原文**")
-                        st.markdown(f"<div style='background:#fff5f5;padding:.7rem;border-radius:8px;border:1px solid #f0c0c0;color:#7a1f1f;'>{r['评审定稿版']}</div>", unsafe_allow_html=True)
+                        st.markdown(
+                            f"<div style='background:#fff5f5;padding:.7rem;border-radius:8px;border:1px solid #f0c0c0;color:#7a1f1f;'>{l_hl}</div>",
+                            unsafe_allow_html=True
+                        )
                     with right:
                         st.markdown("**用印版原文**")
-                        st.markdown(f"<div style='background:#fff5f5;padding:.7rem;border-radius:8px;border:1px solid #f0c0c0;color:#7a1f1f;'>{r['用印版']}</div>", unsafe_allow_html=True)
+                        st.markdown(
+                            f"<div style='background:#fff5f5;padding:.7rem;border-radius:8px;border:1px solid #f0c0c0;color:#7a1f1f;'>{r_hl}</div>",
+                            unsafe_allow_html=True
+                        )
 
         core_rows = df[(df["核验字段"].isin(CORE_FIELDS)) & (df["核验结果"] == "不一致")]
         if bad:
             st.markdown(
-                f'<div class="core-warn">🚨 发现 {bad} 项实质内容差异'
-                + (f'，其中核心强校验字段：{", ".join(core_rows["核验字段"].tolist())}' if not core_rows.empty else "")
-                + '。请重点复核后再决定是否允许用印。</div>',
+                f'<div class="core-warn">🚨 发现 {bad} 项实质差异'
+                + (f'，核心字段：{", ".join(core_rows["核验字段"].tolist())}' if not core_rows.empty else "")
+                + '，请复核后决定是否用印。</div>',
                 unsafe_allow_html=True
             )
             b1, b2 = st.columns(2)
             if b1.button("⛔ 阻断用印", type="primary", use_container_width=True):
                 st.session_state.seal_decision = "已阻断用印，请修正条款后重新评审"
+                st.session_state.release_confirm = False
                 st.error("已阻断用印：请核实付款条件等核心变更审批并修正后重新评审。")
-            if b2.button("✅ 放行（已人工确认）", use_container_width=True):
-                st.session_state.seal_decision = "已人工放行，记录留存"
-                st.success("已放行：请确保已留存书面变更审批材料。")
+            if b2.button("✅ 确认放行", use_container_width=True):
+                st.session_state.release_confirm = True
+            if st.session_state.get("release_confirm"):
+                st.warning("放行前二次确认：确认已留存书面变更审批材料，且业务负责人同意放行？")
+                cc1, cc2 = st.columns(2)
+                if cc1.button("确认放行并记录", key="confirm_release", type="primary"):
+                    st.session_state.seal_decision = "已人工放行，记录留存"
+                    st.session_state.release_confirm = False
+                    st.success("已放行：请确保已留存书面变更审批材料。")
+                if cc2.button("取消", key="cancel_release"):
+                    st.session_state.release_confirm = False
+                    st.rerun()
         elif pending:
             st.warning(f"未发现已提取字段的实质差异，但有 {pending} 项未能可靠提取，需人工核对原文。")
         else:
@@ -794,17 +912,18 @@ elif page == "合同版本比对":
         if "seal_decision" in st.session_state:
             st.info(f"当前处置决定：{st.session_state.seal_decision}")
 
+        # 处置建议默认折叠
         if bad or core_rows.shape[0]:
-            st.markdown("""
-            <div class="disposal">
-              <h4>📌 条款差异处置建议</h4>
-              <ol>
-                <li><b>核实核心条款变更审批</b>：例如付款条件由 30 日变更为 15 日，须核实是否履行审批；未经审批则修正合同条款并重新评审；已变更则补充书面变更审批材料，留存变更依据。</li>
-                <li><b>核心字段强校验</b>：付款条件列为核心强校验字段，出现差异强制高亮提示并阻断用印；空格、全半角标点等格式差异已被归一化过滤，不作为实质差异。</li>
-                <li><b>文档识别增强</b>：对 PDF 印章图片做 OCR，提取印章内合同编号，辅助核验用印版本一致性。</li>
-              </ol>
-            </div>
-            """, unsafe_allow_html=True)
+            with st.expander("📌 条款差异处置建议", expanded=False):
+                st.markdown("""
+                <div class="disposal">
+                  <ol>
+                    <li><b>核实核心条款变更审批</b>：例如付款条件由 30 日变更为 15 日，须核实是否履行审批；未经审批则修正合同条款并重新评审；已变更则补充书面变更审批材料，留存变更依据。</li>
+                    <li><b>核心字段强校验</b>：付款条件列为核心强校验字段，出现差异强制高亮提示并阻断用印；空格、全半角标点等格式差异已被归一化过滤，不作为实质差异。</li>
+                    <li><b>文档识别增强</b>：对 PDF 印章图片做 OCR，提取印章内合同编号，辅助核验用印版本一致性。</li>
+                  </ol>
+                </div>
+                """, unsafe_allow_html=True)
 
         s1 = st.session_state.get("contract_stamp_no_1", "")
         s2 = st.session_state.get("contract_stamp_no_2", "")
@@ -814,11 +933,17 @@ elif page == "合同版本比对":
                 unsafe_allow_html=True
             )
 
-        st.download_button(
-            "导出比对差异报告 CSV",
-            df.to_csv(index=False).encode("utf-8-sig"),
-            "合同版本核验报告.csv"
-        )
+        # 导出报告改成按钮触发下载
+        if st.button("📄 导出比对差异报告"):
+            st.session_state.show_export_report = True
+        if st.session_state.get("show_export_report"):
+            st.download_button(
+                "点击下载 CSV 报告",
+                df.to_csv(index=False).encode("utf-8-sig"),
+                "合同版本核验报告.csv",
+                mime="text/csv"
+            )
+
         with st.expander("查看两份合同的原始解析文本"):
             l, r = st.columns(2)
             with l:
@@ -917,7 +1042,6 @@ elif page == "审批信息核验":
     st.caption("数据来源：附件识别值自动取自上一步 Invoice/PO 识别结果，可手动修正；单据编号按发票/PO/合同分类型核验。")
 
     if inv or po:
-        default_amount = po.get("金额（元）") or inv.get("金额（元）", "")
         preset_bad_amount = "130000"
 
         with st.form("approval"):
@@ -1093,7 +1217,7 @@ elif page == "合同执行台账":
         })
         save_ledger(st.session_state.milestones)
         if not contract_no:
-            st.warning("合同编号缺失：三单联动不完整，请补充合同编号（输入框已标黄提示）。")
+            st.warning("合同编号缺失：三单联动不完整，请补充合同编号。")
 
     if st.session_state.milestones:
         st.markdown('<div class="section-title">台账列表与节点状态</div>', unsafe_allow_html=True)
@@ -1154,7 +1278,6 @@ elif page == "合同执行台账":
                     unsafe_allow_html=True
                 )
 
-                # 预警操作按钮：正常态不显示；删除单独靠右
                 action_cols = l2.columns([1, 1, 1, 1])
                 if s_deliv in ("临近到期", "逾期"):
                     if action_cols[0].button("关闭交付预警", key=f"d_{idx}", use_container_width=True):
@@ -1211,82 +1334,6 @@ elif page == "合同执行台账":
             st.success("当前无临期或逾期节点。")
     else:
         st.info("暂无台账。")
-
-else:
-    st.subheader("使用说明与能力边界")
-
-    st.markdown("### 🚀 3 步上手流程")
-    c1, c2, c3 = st.columns(3)
-    c1.info("① 上传\n\n合同 / Invoice / PO")
-    c2.info("② 识别比对\n\n字段提取与版本核验")
-    c3.info("③ 确认回填\n\n审批核验与履约台账")
-
-    st.download_button(
-        "⬇️ 下载演示合同 / Invoice / PO 示例包",
-        b"",
-        "演示示例包说明.txt",
-        help="现场演示可直接上传你已有的 合同评审版.docx、合同用印版.pdf、Invoice_示例.xlsx、PO_示例.xlsx"
-    )
-    st.caption("示例包提示：使用本地样例文件上传即可复现付款条件 30日→15日 拦截、质保 12个月 格式差异、Invoice/PO 交叉核验一致。")
-
-    st.markdown("""
-    <div class="highlight-bar">✨ 核心亮点：付款条件强校验 —— 自动拦截篡改付款期限，核心字段差异强制高亮并阻断用印。</div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="info-card">
-      <h4>✅ 已实现</h4>
-      <p>可搜索文本 PDF、DOCX、XLSX、TXT 本地解析；合同关键字段提取；评审版与用印版关键条款比对；空格、换行、全半角、常见标点归一化；Invoice/PO 字段识别及表单核验；合同节点临期/逾期提示；印章图片 OCR 提取合同编号；付款条件核心强校验与处置建议；审批多字段核验（发票号 / PO 号 / 合同号分类型比对）；台账自动回填、按验收日计算付款/质保、预警关闭及三单编号绑定。</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="info-card">
-      <h4>📐 比对规则</h4>
-      <p>排版空格、换行、全半角和常见标点差异进行归一化；数字、金额、期限、否定词及条款内容仍参与比较。付款条件为核心强校验字段，出现差异强制高亮并提示阻断用印。</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("### 状态口径（三色表）")
-    rule_df = pd.DataFrame([
-        {"状态": "一致", "规则说明": "两侧值相同（或仅格式差异且归一化后相同）"},
-        {"状态": "不一致", "规则说明": "两侧值不同，需人工复核"},
-        {"状态": "信息缺失", "规则说明": "仅单侧识别到字段或双方均未识别，不等同于不一致"},
-    ])
-    st.dataframe(
-        rule_df.style.apply(
-            lambda r: (
-                ["background-color:#f4fbf6;color:#1f7a3a"] * 2 if r["状态"] == "一致"
-                else ["background-color:#fff1f1;color:#b42318"] * 2 if r["状态"] == "不一致"
-                else ["background-color:#fffaf0;color:#946200"] * 2
-            ), axis=1
-        ),
-        use_container_width=True,
-        hide_index=True
-    )
-    st.caption("特别强调：信息缺失不等同于不一致，仅表示字段未在单侧识别到，需人工补录或核对原文。")
-
-    st.markdown("""
-    <div class="info-card">
-      <h4>📅 台账口径</h4>
-      <p>付款到期、质保到期均以验收日期为基准计算；质保到期按自然月顺延（如验收日 2027-01-15、质保 12 个月 → 2028-01-15）。临近到期黄色、逾期红色、正常绿色，点击关闭预警后清除对应预警。</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="info-card">
-      <h4>🧭 设计取舍与下一步规划</h4>
-      <p><b>设计取舍：</b>采用本地规则解析，不调用外部大模型 API，数据不出内网；复杂非标准条款可能需要人工确认。</p>
-      <p><b>下一步规划：</b>对接金蝶合同审批系统、用印系统与消息通知，支持审批结果自动回写与用印自动发起。</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div class="info-card">
-      <h4>⚙️ 环境要求</h4>
-      <p>图片与扫描 PDF OCR 需安装 Tesseract OCR 及简体中文语言包；旧版 DOC/XLS 请先另存为 DOCX/XLSX。</p>
-    </div>
-    """, unsafe_allow_html=True)
 
 st.divider()
 st.caption("AI智能审批助手｜本地文件解析与规则核验｜识别结果仅作辅助审核，最终以原始合同及人工审查为准")
